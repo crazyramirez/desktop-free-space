@@ -20,6 +20,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
+import privs  # noqa: F401  (antes que nada: como root, HOME y TMPDIR vuelven a ser los del usuario real)
 from i18n import T
 
 IS_WIN = os.name == "nt"
@@ -403,12 +404,46 @@ def _delete_permanent(path: str) -> DeleteResult:
     return r
 
 
+def _user_trash_path(path: str) -> str | None:
+    """Destino libre en ~/.Trash del usuario real para `path` (macOS), o None si no está en su mismo disco."""
+    trash = os.path.join(HOME, ".Trash")
+    try:
+        if os.lstat(path).st_dev != os.stat(HOME).st_dev:
+            return None
+    except OSError:
+        return None
+    name = os.path.basename(path.rstrip("/"))
+    dest = os.path.join(trash, name)
+    if os.path.lexists(dest):
+        stem, ext = os.path.splitext(name)
+        dest = os.path.join(trash, f"{stem} {time.strftime('%H.%M.%S')}{ext}")
+        i = 2
+        while os.path.lexists(dest):
+            dest = os.path.join(trash, f"{stem} {time.strftime('%H.%M.%S')} {i}{ext}")
+            i += 1
+    return dest
+
+
+def _move_to_user_trash(path: str) -> bool:
+    """macOS como root: send2trash mandaría las cosas a la Papelera de root, que el usuario no ve."""
+    dest = _user_trash_path(path)
+    if not dest:
+        return False
+    try:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        os.rename(path, dest)
+        return True
+    except OSError:
+        return False
+
+
 def _delete_recycle(path: str) -> DeleteResult:
     from send2trash import send2trash
     r = DeleteResult()
     size, n = dir_size(path)
     try:
-        send2trash(path)
+        if not (IS_MAC and privs.elevated_for_user() and _move_to_user_trash(path)):
+            send2trash(path)
         r.freed += size
         r.deleted += max(n, 1)
     except Exception as e:  # noqa: BLE001
@@ -445,11 +480,16 @@ def _trash_dirs() -> list[str]:
 
 
 def recycle_bin_size() -> tuple[int, int]:
+    """(bytes, elementos). En macOS sin «Acceso total al disco» la Papelera no se puede leer: (-1, -1)."""
     if not IS_WIN:
         size = n = 0
         for d in _trash_dirs():
             try:
                 n += len(os.listdir(d))
+            except PermissionError:
+                if IS_MAC:
+                    return -1, -1
+                continue
             except OSError:
                 continue
             size += dir_size(d)[0]
@@ -475,6 +515,10 @@ def empty_recycle_bin() -> bool:
         for d in dirs:
             try:
                 entries = [e.path for e in os.scandir(d)]
+            except PermissionError:
+                if IS_MAC:  # sin «Acceso total al disco»: la vacía Finder (pide permiso la primera vez)
+                    return _finder(['tell application "Finder" to empty trash'])[0]
+                continue
             except OSError:
                 continue
             ok &= delete_paths(entries, True, trusted=True).failed == 0
@@ -494,7 +538,82 @@ def is_admin() -> bool:
         return False
 
 
+def can_elevate() -> bool:
+    """Si la app sabe reabrirse con permisos de administrador en este sistema."""
+    return IS_WIN or IS_MAC
+
+
+def _applescript_str(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _admin_shell(cmd: str, prompt: str = "") -> tuple[bool, str]:
+    """macOS: ejecuta `cmd` como root con el diálogo nativo de contraseña. Devuelve (ok, error); el error es
+    'cancel' si el usuario cancela."""
+    if is_admin():
+        try:
+            p = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True, timeout=600)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, str(e)
+        return p.returncode == 0, p.stderr.strip()
+    script = "do shell script " + _applescript_str(cmd)
+    if prompt:
+        script += " with prompt " + _applescript_str(prompt)
+    script += " with administrator privileges"
+    try:
+        p = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+    if p.returncode == 0:
+        return True, ""
+    err = p.stderr.strip()
+    return False, "cancel" if "-128" in err else err
+
+
+def _finder(lines: list[str], args: list[str] | None = None) -> tuple[bool, str]:
+    """macOS: AppleScript para Finder, siempre como el usuario real (aunque la app sea root).
+    Devuelve (ok, error); error 'cancel' (cancelado) o 'automation' (sin permiso para controlar Finder)."""
+    cmd = ["osascript"]
+    if args is not None:
+        lines = ["on run argv"] + lines + ["end run"]
+    for ln in lines:
+        cmd += ["-e", ln]
+    cmd += args or []
+    try:
+        p = subprocess.run(privs.as_user_cmd(cmd), capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+    err = p.stderr.strip()
+    if p.returncode == 0:
+        return True, ""
+    if "-128" in err:
+        return False, "cancel"
+    if "-1743" in err or "-10004" in err:
+        return False, "automation"
+    return False, err
+
+
+def _mac_relaunch_admin() -> bool:
+    import shlex
+    import tempfile
+    argv = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(sys.argv[0])]
+    envs = {
+        "HOME": HOME, "DFS_USER_HOME": HOME, "DFS_USER_UID": str(os.getuid()), "DFS_USER_GID": str(os.getgid()),
+        "DFS_USER_TMPDIR": tempfile.gettempdir(), "PYINSTALLER_RESET_ENVIRONMENT": "1",
+        "PATH": env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin") + ":/opt/homebrew/bin:/usr/local/bin",
+        "LANG": env("LANG", "en_US.UTF-8"),
+    }
+    cmd = ("cd / && /usr/bin/nohup /usr/bin/env " + " ".join(f"{k}={shlex.quote(v)}" for k, v in envs.items()) + " "
+           + " ".join(shlex.quote(a) for a in argv) + " >/dev/null 2>&1 &")
+    ok, _err = _admin_shell(cmd, T("Desktop Free Space necesita permisos de administrador para limpiar "
+                                   "carpetas del sistema y desinstalar aplicaciones."))
+    return ok
+
+
 def relaunch_as_admin() -> bool:
+    """Abre otra copia de la app con permisos de administrador. True si se abrió (hay que cerrar esta)."""
+    if IS_MAC:
+        return _mac_relaunch_admin()
     if not IS_WIN:
         return False
     import ctypes
@@ -511,7 +630,8 @@ def relaunch_self() -> bool:
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # la copia nueva no reutiliza la carpeta temporal de esta
     try:
         if getattr(sys, "frozen", False):
-            bundle = _mac_bundle() if IS_MAC else None
+            # Como root se lanza el ejecutable directamente: `open` la abriría como el usuario, sin permisos
+            bundle = _mac_bundle() if IS_MAC and not is_admin() else None
             if bundle:
                 subprocess.Popen(["open", "-n", bundle], env=env)
             else:
@@ -922,6 +1042,15 @@ def _posix_categories() -> list[Category]:
     ]
     if IS_MAC:
         cats = [c for c in cats if c.id not in ("gpu",)]
+        cats.insert(2, Category("sys_cache", T("Sistema"), T("Cachés del sistema"),
+                                T("Cachés compartidas de /Library/Caches. Se regeneran solas. "
+                                  "Necesita permisos de administrador."),
+                                ["/Library/Caches/*"], admin=True))
+        cats.insert(5, Category("sys_logs", T("Sistema"), T("Registros del sistema"),
+                                T("Logs antiguos de /Library/Logs y /private/var/log. "
+                                  "Necesita permisos de administrador."),
+                                ["/Library/Logs/*", "/private/var/log/*.gz", "/private/var/log/*.bz2"],
+                                min_age_days=7, admin=True))
     else:
         cats = [c for c in cats if c.id not in ("xcode", "xcode_arch")]
         cats.insert(2, Category("pkg_cache", T("Sistema"), T("Caché de paquetes del sistema"),
@@ -1342,9 +1471,37 @@ def _run(cmd: list[str], timeout=60) -> str:
         return ""
 
 
+def _mac_system_dev() -> int | None:
+    """Dispositivo del volumen de sistema sellado (macOS 10.15+), o None si no hay volumen aparte."""
+    try:
+        sys_dev = os.stat("/System").st_dev
+        data_dev = os.stat("/System/Volumes/Data").st_dev
+    except OSError:
+        return None
+    return sys_dev if sys_dev != data_dev else None
+
+
+def mac_is_system_app(path: str, sys_dev: int | None = -1) -> bool:
+    """Apps que vienen con macOS (Safari...): están en el volumen de sistema de solo lectura y no se pueden borrar."""
+    if not IS_MAC:
+        return False
+    if sys_dev == -1:
+        sys_dev = _mac_system_dev()
+    if os.path.islink(path):
+        real = os.path.realpath(path)
+        return real.startswith(("/System/", "/private/var/")) or "Cryptexes" in real
+    if path.startswith("/System/"):
+        return True
+    try:
+        return sys_dev is not None and os.stat(path).st_dev == sys_dev
+    except OSError:
+        return False
+
+
 def _mac_apps() -> list[InstalledApp]:
     import plistlib
     apps = []
+    sys_dev = _mac_system_dev()
     for base in ("/Applications", os.path.join(HOME, "Applications"), "/Applications/Utilities"):
         try:
             entries = list(os.scandir(base))
@@ -1364,10 +1521,13 @@ def _mac_apps() -> list[InstalledApp]:
                 date = __import__("time").strftime("%Y%m%d", __import__("time").localtime(e.stat().st_mtime))
             except OSError:
                 date = ""
+            system = mac_is_system_app(e.path, sys_dev)
             apps.append(InstalledApp(name=name, publisher=str(info.get("CFBundleIdentifier", "")),
                                      version=str(info.get("CFBundleShortVersionString", "")), size=0,
-                                     location=e.path, uninstall="trash:" + e.path, install_date=date,
-                                     source=T("Usuario") if base.startswith(HOME) else T("Sistema")))
+                                     location=e.path, uninstall="" if system else "trash:" + e.path,
+                                     install_date=date,
+                                     source="macOS" if system else
+                                     T("Usuario") if base.startswith(HOME) else T("Sistema")))
     return apps
 
 
@@ -1601,12 +1761,93 @@ def find_residues(apps: list[InstalledApp], cancel: threading.Event | None = Non
     return out
 
 
+def mac_app_running(path: str) -> bool:
+    """Si la .app está abierta ahora mismo."""
+    try:
+        return subprocess.run(["pgrep", "-f", os.path.join(path, "Contents", "MacOS") + "/"],
+                              capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def mac_uninstall_app(path: str) -> None:
+    """Manda una .app a la Papelera del usuario. Lanza excepción con un mensaje claro si no se puede.
+
+    1. Como root: se mueve directamente a ~/.Trash del usuario.
+    2. Finder (lo mismo que arrastrarla a la Papelera): pide la contraseña si la app es de root, como las de la
+       App Store, y permite «Devolver». La primera vez macOS pregunta si se deja a la app controlar Finder.
+    3. Si Finder no está permitido: se mueve con permisos de administrador (diálogo de contraseña de macOS).
+    """
+    path = path.rstrip("/")
+    if mac_is_system_app(path):
+        raise RuntimeError(T("{name} viene con macOS y no se puede desinstalar.", name=os.path.basename(path)))
+    if not os.path.lexists(path):
+        return
+    if is_admin() and _move_to_user_trash(path):
+        return
+    ok, err = _finder(['set f to (POSIX file (item 1 of argv)) as alias',
+                       'tell application "Finder" to delete f'], [path])
+    if ok or not os.path.lexists(path):
+        return
+    if err == "cancel":
+        raise RuntimeError(T("Cancelado."))
+    dest = _user_trash_path(path)
+    import shlex
+    if dest:
+        cmd = f"/bin/mv -f {shlex.quote(path)} {shlex.quote(dest)}"
+    else:
+        cmd = f"/bin/rm -rf {shlex.quote(path)}"
+    ok2, err2 = _admin_shell(cmd, T("Desktop Free Space quiere desinstalar {name}.", name=os.path.basename(path)))
+    if ok2 and not os.path.lexists(path):
+        return
+    if err2 == "cancel":
+        raise RuntimeError(T("Cancelado."))
+    detail = err2 or err
+    if "Operation not permitted" in detail or "not permitted" in detail.lower():
+        raise RuntimeError(T("macOS no deja a esta app modificar otras aplicaciones. Activa Desktop Free Space en "
+                             "Ajustes del Sistema > Privacidad y seguridad > Gestión de apps (o Acceso total al "
+                             "disco) y vuelve a intentarlo.") + f"\n\n{detail}")
+    raise RuntimeError(detail or T("No se pudo mover a la Papelera."))
+
+
+def open_privacy_settings(pane: str = "full_disk") -> None:
+    """macOS: abre Ajustes del Sistema en la sección de privacidad indicada."""
+    url = {"full_disk": "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+           "app_management": "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles",
+           "automation": "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"}[pane]
+    subprocess.Popen(privs.as_user_cmd(["open", url]))
+
+
+def mac_full_disk_access() -> bool:
+    """macOS: si la app tiene «Acceso total al disco» (sin él no ve Mail, Safari, la Papelera, Containers...)."""
+    if not IS_MAC:
+        return True
+    probes = [os.path.join(HOME, "Library", "Safari"), os.path.join(HOME, ".Trash"),
+              "/Library/Application Support/com.apple.TCC"]
+    seen = False
+    for pth in probes:
+        if not os.path.exists(pth):
+            continue
+        seen = True
+        try:
+            os.listdir(pth)
+            return True
+        except PermissionError:
+            continue
+        except OSError:
+            continue
+    return not seen
+
+
 def run_uninstaller(cmd: str) -> None:
     """Windows: abre el desinstalador oficial. macOS: manda la .app a la Papelera.
     Linux: no se ejecuta nada aquí (la interfaz muestra y copia el comando)."""
     if not cmd:
         raise ValueError(T("Esta aplicación no tiene desinstalador registrado."))
     if cmd.startswith("trash:"):
+        if IS_MAC:
+            mac_uninstall_app(cmd[6:])
+            return
         from send2trash import send2trash
         send2trash(cmd[6:])
         return
@@ -1659,10 +1900,12 @@ def load_settings() -> dict:
 def save_settings(data: dict) -> None:
     try:
         os.makedirs(config_dir(), exist_ok=True)
+        privs.fix_owner(config_dir())
         tmp = os.path.join(config_dir(), "settings.json.tmp")
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2, ensure_ascii=False)
         os.replace(tmp, os.path.join(config_dir(), "settings.json"))
+        privs.fix_owner(os.path.join(config_dir(), "settings.json"))
     except OSError:
         pass
 
@@ -1921,9 +2164,16 @@ def apply_update(path: str, exe: str | None = None, pid: int | None = None) -> s
                 mnt = None
             subprocess.Popen(["open", path])
             return "opened"
+        try:
+            st = os.stat(bundle)
+        except OSError:
+            st = None
         r = subprocess.run(["ditto", app, bundle], capture_output=True, text=True, timeout=600)
         if r.returncode != 0:
             raise RuntimeError(r.stderr.strip() or T("No se pudo copiar la nueva versión."))
+        if st is not None and is_admin() and st.st_uid != 0:
+            # como root, ditto deja los archivos nuevos a nombre de root: se devuelven a su dueño
+            subprocess.run(["chown", "-R", f"{st.st_uid}:{st.st_gid}", bundle], capture_output=True, timeout=120)
         return "restart"
     finally:
         if mnt:
@@ -1936,5 +2186,9 @@ def relaunch_after_update() -> None:
         os.execv(sys.executable, [sys.executable])
     elif IS_MAC:
         bundle = _mac_bundle()
-        if bundle:
+        if bundle and is_admin():
+            # sigue como administrador: se lanza el ejecutable nuevo directamente (`open` la abriría sin permisos)
+            subprocess.Popen([sys.executable], env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"),
+                             close_fds=True, start_new_session=True)
+        elif bundle:
             subprocess.Popen(["open", "-n", bundle])

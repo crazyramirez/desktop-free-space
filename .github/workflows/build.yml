@@ -66,6 +66,12 @@ jobs:
             --icon assets/icon.png --add-data "assets/icon.png:." \
             --osx-bundle-identifier com.crazyramirez.desktopfreespace \
             --collect-data customtkinter app/main.py
+          # Permiso para pedir a Finder que mande apps a la Papelera (desinstalar) y vaciarla.
+          # Cambiar Info.plist invalida la firma: se vuelve a firmar (ad hoc) el bundle entero.
+          PL=dist/DesktopFreeSpace.app/Contents/Info.plist
+          plutil -replace NSAppleEventsUsageDescription -string "Desktop Free Space uses Finder to move uninstalled apps to the Trash and to empty the Trash." "$PL"
+          codesign --force --deep --sign - dist/DesktopFreeSpace.app
+          codesign --verify --deep --strict dist/DesktopFreeSpace.app || echo "::warning::codesign --verify ha fallado"
           mkdir -p out dmg
           cp -R dist/DesktopFreeSpace.app dmg/
           ln -s /Applications dmg/Applications

@@ -11,7 +11,11 @@ command -v "$PY" >/dev/null || { echo "No se encuentra Python 3.10+"; exit 1; }
 .venv/bin/python -m pip install -r requirements.txt pyinstaller pillow
 if [ "$(uname)" = "Darwin" ]; then
   .venv/bin/python -m PyInstaller --noconfirm --clean --windowed --name DesktopFreeSpace \
-    --icon assets/icon.png --add-data "assets/icon.png:." --collect-data customtkinter app/main.py
+    --icon assets/icon.png --add-data "assets/icon.png:."     --osx-bundle-identifier com.crazyramirez.desktopfreespace     --collect-data customtkinter app/main.py
+  # Permiso para usar Finder (desinstalar apps y vaciar la Papelera) y nueva firma ad hoc
+  PL=dist/DesktopFreeSpace.app/Contents/Info.plist
+  plutil -replace NSAppleEventsUsageDescription -string "Desktop Free Space uses Finder to move uninstalled apps to the Trash and to empty the Trash." "$PL"
+  codesign --force --deep --sign - dist/DesktopFreeSpace.app
   echo "Listo: $PWD/dist/DesktopFreeSpace.app"
 else
   .venv/bin/python -m PyInstaller --noconfirm --clean --onefile --windowed --name DesktopFreeSpace \

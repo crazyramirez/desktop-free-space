@@ -144,7 +144,9 @@ Get the latest version from [**Releases**](../../releases/latest):
 
 > **Note.** The executables are not signed. On Windows, SmartScreen may warn you: click *More info* and *Run anyway*. On macOS, the first time right-click the app and choose *Open*.
 
-Cleaning system temp files needs administrator rights. On Windows use **Restart as admin** (Reiniciar como admin) in the sidebar; on macOS and Linux, the categories that need it say so.
+Cleaning system folders needs administrator rights. On **Windows and macOS** use **Restart as admin** in the sidebar (UAC on Windows, the system password dialog on macOS), or turn on **Always open as admin** so the app asks every time it starts. On Linux, the categories that need it say so.
+
+On macOS, `sudo open DesktopFreeSpace.app` does **not** run the app as root (`open` always launches through the user session); use the button above, or run the executable directly: `sudo /Applications/DesktopFreeSpace.app/Contents/MacOS/DesktopFreeSpace`. As administrator the app still works on *your* user folders, settings and Trash. Uninstalling App Store apps (owned by root) asks for your password through Finder. For a complete scan, give the app **Full Disk Access** (System Settings → Privacy & Security); the Disks page shows a shortcut when it's missing.
 
 ---
 

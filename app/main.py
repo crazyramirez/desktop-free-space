@@ -23,7 +23,7 @@ import i18n  # noqa: E402
 from i18n import T, num, date_text  # noqa: E402,F401
 
 APP_NAME = "Desktop Free Space"
-VERSION = "2.8.1"
+VERSION = "2.9.0"
 
 # ---------------------------------------------------------------------------
 # Sistema visual
@@ -2263,15 +2263,27 @@ class App(ctk.CTk):
         if core.IS_WIN:
             tip = (T("Puedes limpiar también las carpetas de Windows.") if is_admin else
                    T("Para limpiar Windows Temp y Windows Update hacen falta permisos."))
+        elif core.IS_MAC:
+            tip = (T("Puedes limpiar las carpetas del sistema y desinstalar cualquier app.") if is_admin else
+                   T("Para limpiar el sistema y desinstalar apps de la App Store hacen falta permisos."))
         else:
             tip = (T("Limpia lo de tu usuario. Lo del sistema necesita sudo.") if not is_admin else
                    T("Ejecutando como root."))
         tip_l = ctk.CTkLabel(adm, text=tip, font=F(11), text_color=C["muted"], wraplength=186, justify="left")
         tip_l.pack(anchor="w", padx=14, pady=(4, 12))
         restart = None
-        if core.IS_WIN and not is_admin:
+        if core.can_elevate() and not is_admin:
             restart = btn(adm, T("Reiniciar como admin"), self._relaunch_admin, "secondary")
             restart.pack(fill="x", padx=12, pady=(0, 6))
+        always = None
+        if core.can_elevate():
+            self._always_admin = tk.BooleanVar(value=bool(core.load_settings().get("always_admin")))
+            always = ctk.CTkSwitch(adm, text=T("Abrir siempre como admin"), variable=self._always_admin,
+                                   command=self._toggle_always_admin, font=F(11), text_color=C["muted"],
+                                   progress_color=C["accent"], button_color=C["text"],
+                                   button_hover_color="#ffffff", fg_color=C["track"], switch_width=32,
+                                   switch_height=16)
+            always.pack(anchor="w", padx=14, pady=(0, 8))
         upd = ctk.CTkButton(adm, text=T("Buscar actualizaciones"), command=lambda: self._check_updates(manual=True),
                             height=28, corner_radius=8, font=F(12, "bold"), **BTN_STYLES["ghost"])
         upd.pack(fill="x", padx=8, pady=(0, 10))
@@ -2281,8 +2293,11 @@ class App(ctk.CTk):
         self._adm_items = [(tip_l, dict(anchor="w", padx=14, pady=(4, 12)))]
         if restart is not None:
             self._adm_items.append((restart, dict(fill="x", padx=12, pady=(0, 6))))
+        if always is not None:
+            self._adm_items.append((always, dict(anchor="w", padx=14, pady=(0, 8))))
         self._adm_items.append((upd, dict(fill="x", padx=8, pady=(0, 10))))
-        self._side_hide = [tip_l, upd] + ([restart] if restart is not None else []) + [adm]
+        self._side_hide = ([tip_l, upd] + ([always] if always is not None else [])
+                           + ([restart] if restart is not None else []) + [adm])
         self._side_level = 0
         self._side_job = None
         side.bind("<Configure>", lambda e: self._schedule_fit_side(), add="+")
@@ -2573,6 +2588,19 @@ class App(ctk.CTk):
     def _relaunch_admin(self):
         if core.relaunch_as_admin():
             self.destroy()
+            os._exit(0)
+
+    def _toggle_always_admin(self):
+        on = bool(self._always_admin.get())
+        s = core.load_settings()
+        s["always_admin"] = on
+        core.save_settings(s)
+        if on and not core.is_admin():
+            how = (T("macOS pedirá tu contraseña cada vez que abras la app.") if core.IS_MAC else
+                   T("Windows pedirá permiso (UAC) cada vez que abras la app."))
+            if self.confirm(T("Abrir siempre como administrador"),
+                            how + "\n\n" + T("¿Reiniciar ahora como administrador?"), T("Reiniciar")):
+                self._relaunch_admin()
 
     # =====================================================================
     # Resumen
@@ -2679,9 +2707,13 @@ class App(ctk.CTk):
                      text_color=C["muted"]).pack(side="left", padx=10)
 
         size, n = core.recycle_bin_size()
-        self._tile(body, 0, T("Papelera de reciclaje") if core.IS_WIN else T("Papelera"), human(size),
-                   T("{n} elementos · ocupan espacio hasta vaciarla", n=num(n)),
-                   (T("Vaciar"), self._empty_bin) if size else None, "danger", dot=C["bad"])
+        if size < 0:  # macOS sin «Acceso total al disco»: no se puede medir, pero Finder sí puede vaciarla
+            self._tile(body, 0, T("Papelera"), "—", T("Sin «Acceso total al disco» no se puede medir"),
+                       (T("Vaciar"), self._empty_bin), "danger", dot=C["bad"])
+        else:
+            self._tile(body, 0, T("Papelera de reciclaje") if core.IS_WIN else T("Papelera"), human(size),
+                       T("{n} elementos · ocupan espacio hasta vaciarla", n=num(n)),
+                       (T("Vaciar"), self._empty_bin) if size else None, "danger", dot=C["bad"])
         scanned = [c for c in self.categories if getattr(c, "_scanned", False)]
         if scanned:
             safe = sum(c.size for c in scanned if c.risk == core.SAFE)
@@ -2745,6 +2777,23 @@ class App(ctk.CTk):
             row += 1
             ctk.CTkLabel(body, text=T("Consejo: {tip}", tip=tips[0]), font=F(12), text_color=C["faint"]
                          ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(14, 0))
+        if core.IS_MAC and not core.mac_full_disk_access():
+            row += 1
+            fda = ctk.CTkFrame(body, fg_color=C["surface"], corner_radius=14, border_width=1,
+                               border_color=C["warn"])
+            fda.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(14, 0))
+            fda.grid_columnconfigure(1, weight=1)
+            ctk.CTkLabel(fda, text="!", font=F(18, "bold"), text_color=C["warn"], width=24
+                         ).grid(row=0, column=0, rowspan=2, padx=(22, 8), pady=16)
+            ctk.CTkLabel(fda, text=T("Da «Acceso total al disco» a Desktop Free Space"), font=F(14, "bold"),
+                         text_color=C["text"], anchor="w").grid(row=0, column=1, sticky="sw", pady=(14, 0))
+            ctk.CTkLabel(fda, text=T("Sin él, macOS oculta la Papelera, Mail, Safari y las carpetas de muchas apps: "
+                                     "el análisis se queda corto y no se pueden limpiar. Actívalo en Ajustes del "
+                                     "Sistema > Privacidad y seguridad y vuelve a abrir la app."),
+                         font=F(12), text_color=C["muted"], anchor="w", justify="left", wraplength=620
+                         ).grid(row=1, column=1, sticky="nw", pady=(2, 14))
+            btn(fda, T("Abrir Ajustes"), lambda: core.open_privacy_settings("full_disk"), "secondary", width=130
+                ).grid(row=0, column=2, rowspan=2, padx=18)
         self._live_drives(schedule_only=True)
 
     def _live_drives(self, schedule_only=False):
@@ -2780,13 +2829,30 @@ class App(ctk.CTk):
 
     def _empty_bin(self):
         size, n = core.recycle_bin_size()
-        if self.confirm(T("¿Vaciar la Papelera?"),
-                        T("{size} en {n} elementos. No se podrá recuperar.", size=human(size), n=num(n)),
-                        T("Vaciar"), danger=True):
-            core.empty_recycle_bin()
-            after, _n = core.recycle_bin_size()
-            core.add_freed(max(0, size - after))
+        text = (T("Todo lo que hay en la Papelera. No se podrá recuperar.") if size < 0 else
+                T("{size} en {n} elementos. No se podrá recuperar.", size=human(size), n=num(n)))
+        if self.confirm(T("¿Vaciar la Papelera?"), text, T("Vaciar"), danger=True):
+            if size < 0:
+                free0 = self._free_on_home()
+                ok = core.empty_recycle_bin()
+                if ok:
+                    core.add_freed(max(0, self._free_on_home() - free0))
+                else:
+                    self.alert(T("No se pudo vaciar la Papelera. Si macOS lo pregunta, permite que la app "
+                                 "controle Finder (Ajustes del Sistema > Privacidad y seguridad > Automatización)."),
+                               T("Papelera"), "warn")
+            else:
+                core.empty_recycle_bin()
+                after, _n = core.recycle_bin_size()
+                core.add_freed(max(0, size - after))
             self.refresh_summary()
+
+    @staticmethod
+    def _free_on_home() -> int:
+        try:
+            return shutil.disk_usage(core.HOME).free
+        except OSError:
+            return 0
 
     # =====================================================================
     # Limpieza
@@ -3953,18 +4019,52 @@ class App(ctk.CTk):
             self.alert(T("Ejecuta este comando en una terminal (ya está copiado):") + f"\n\n{a.uninstall}",
                        T("Desinstalar {name}", name=a.name), "info")
             return
-        msg = (T("Se abrirá el desinstalador oficial del programa.") if core.IS_WIN else
-               T("La aplicación se moverá a la Papelera. Sus datos en ~/Library aparecerán luego en "
-                 "«Posibles restos»."))
+        if core.IS_MAC:
+            self._uninstall_mac(a)
+            return
+        msg = T("Se abrirá el desinstalador oficial del programa.")
         if not self.confirm(T("¿Desinstalar {name}?", name=a.name), msg, T("Desinstalar"), danger=True):
             return
         try:
             core.run_uninstaller(a.uninstall)
-            if core.IS_MAC:
-                self.apps = [x for x in self.apps if x is not a]
-                self._fill_apps()
         except Exception as e:  # noqa: BLE001
             self.alert(str(e), T("No se pudo desinstalar"), "error")
+
+    def _uninstall_mac(self, a):
+        if not a.uninstall:
+            self.alert(T("{name} viene con macOS y no se puede desinstalar.", name=a.name),
+                       T("App del sistema"), "warn")
+            return
+        path = a.uninstall[6:] if a.uninstall.startswith("trash:") else a.location
+        msg = T("La aplicación se moverá a la Papelera. Sus datos en ~/Library aparecerán luego en "
+                "«Posibles restos».")
+        if core.mac_app_running(path):
+            msg += "\n\n" + T("{name} está abierta: ciérrala antes para que no se quede a medias.", name=a.name)
+        try:
+            owner_root = os.stat(path).st_uid == 0
+        except OSError:
+            owner_root = False
+        if owner_root and not core.is_admin():
+            msg += "\n\n" + T("Es una app instalada por el sistema o la App Store: macOS te pedirá la contraseña.")
+        if not self.confirm(T("¿Desinstalar {name}?", name=a.name), msg, T("Desinstalar"), danger=True):
+            return
+
+        def work(report):
+            try:
+                core.run_uninstaller(a.uninstall)
+                return None
+            except Exception as e:  # noqa: BLE001
+                return str(e)
+
+        def done(err):
+            if not os.path.lexists(path):
+                self.apps = [x for x in self.apps if x is not a]
+                self._fill_apps()
+                self.set_status(T("{name} está en la Papelera.", name=a.name))
+                return
+            if err and err != T("Cancelado."):
+                self.alert(err, T("No se pudo desinstalar"), "error")
+        self.run_task(T("Desinstalando {name}…", name=a.name), work, done)
 
     def find_residues(self):
         def work(report):
@@ -4228,6 +4328,11 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DesktopFreeSpace.App")
         except Exception:  # noqa: BLE001
             pass
+    if (core.can_elevate() and not core.is_admin() and not os.environ.get("DFS_NO_ELEVATE")
+            and core.load_settings().get("always_admin")):
+        # Si el usuario cancela el diálogo de permisos, la app se abre igual en modo estándar
+        if core.relaunch_as_admin():
+            return
     ctk.set_appearance_mode("dark")
     ctk.set_default_color_theme("blue")
     _pick_fonts()
@@ -4242,6 +4347,17 @@ def main():
             app.iconphoto(True, app._icon_img)
     except tk.TclError:
         pass
+    if core.IS_MAC and core.is_admin():
+        # Abierta con permisos desde otro proceso: macOS no la trae al frente sola
+        def front():
+            try:
+                app.lift()
+                app.attributes("-topmost", True)
+                app.after(400, lambda: app.attributes("-topmost", False))
+                app.focus_force()
+            except tk.TclError:
+                pass
+        app.after(300, front)
     app.mainloop()
 
 

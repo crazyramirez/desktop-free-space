@@ -142,7 +142,9 @@ Descarga la última versión desde [**Releases**](../../releases/latest):
 
 > **Aviso.** Los ejecutables no están firmados. En Windows, SmartScreen puede avisarte: pulsa *Más información* y *Ejecutar de todas formas*. En macOS, la primera vez haz clic derecho en la app y elige *Abrir*.
 
-Para limpiar temporales del sistema hacen falta permisos de administrador. En Windows usa **Reiniciar como admin** en la barra lateral; en macOS y Linux, las categorías que lo necesitan lo indican.
+Para limpiar carpetas del sistema hacen falta permisos de administrador. En **Windows y macOS** usa **Reiniciar como admin** en la barra lateral (UAC en Windows, el diálogo de contraseña del sistema en macOS), o activa **Abrir siempre como admin** para que los pida cada vez que se abre. En Linux, las categorías que lo necesitan lo indican.
+
+En macOS, `sudo open DesktopFreeSpace.app` **no** abre la app como root (`open` siempre lanza las apps en la sesión del usuario); usa el botón anterior o ejecuta directamente el binario: `sudo /Applications/DesktopFreeSpace.app/Contents/MacOS/DesktopFreeSpace`. Como administrador la app sigue trabajando con *tus* carpetas, ajustes y Papelera. Desinstalar apps de la App Store (que son de root) pide la contraseña a través de Finder. Para un análisis completo, da a la app **Acceso total al disco** (Ajustes del Sistema → Privacidad y seguridad); la página Discos muestra un acceso directo si falta.
 
 ---
 

@@ -14,6 +14,8 @@ import json
 import os
 import sys
 
+import privs
+
 LANGS = [("es", "Español"), ("en", "English"), ("fr", "Français"), ("de", "Deutsch"), ("it", "Italiano"),
          ("zh", "简体中文"), ("ja", "日本語")]
 CODES = [c for c, _ in LANGS]
@@ -45,8 +47,9 @@ def _system_lang() -> str:
     elif sys.platform == "darwin":
         try:
             import subprocess
-            out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True,
-                                 timeout=2).stdout
+            # como root se leen las preferencias del usuario que abrió la app, no las de root
+            out = subprocess.run(privs.as_user_cmd(["defaults", "read", "-g", "AppleLanguages"]),
+                                 capture_output=True, text=True, timeout=3).stdout
             names += [x.strip(' "\n,()') for x in out.split("\n") if x.strip(' "\n,()')]
         except Exception:  # noqa: BLE001
             pass
@@ -169,9 +172,11 @@ def set_lang(code: str) -> None:
     data["lang"] = code
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        privs.fix_owner(os.path.dirname(path))
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2, ensure_ascii=False)
         os.replace(tmp, path)
+        privs.fix_owner(path)
     except OSError:
         pass
