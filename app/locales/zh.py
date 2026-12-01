@@ -519,4 +519,8 @@ T = {
     "Es una app instalada por el sistema o la App Store: macOS te pedirá la contraseña.": "这是系统或 App Store 安装的应用：macOS 会要求输入密码。",
     "{name} está en la Papelera.": "{name} 已在废纸篓中。",
     "Desinstalando {name}…": "正在卸载 {name}…",
+    "La copia con permisos de administrador no llegó a abrirse.": "以管理员权限运行的副本未能打开。",
+    "Registro: {path}": "日志：{path}",
+    "Esperando permisos de administrador…": "正在等待管理员权限…",
+    "No se pudo abrir como administrador": "无法以管理员身份打开",
 }

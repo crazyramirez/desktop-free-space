@@ -519,4 +519,8 @@ T = {
     "Es una app instalada por el sistema o la App Store: macOS te pedirá la contraseña.": "システムまたは App Store でインストールされたアプリです。macOS がパスワードを求めます。",
     "{name} está en la Papelera.": "{name} はゴミ箱に入りました。",
     "Desinstalando {name}…": "{name} をアンインストール中…",
+    "La copia con permisos de administrador no llegó a abrirse.": "管理者権限のコピーが開きませんでした。",
+    "Registro: {path}": "ログ: {path}",
+    "Esperando permisos de administrador…": "管理者権限を待っています…",
+    "No se pudo abrir como administrador": "管理者として開けませんでした",
 }

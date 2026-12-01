@@ -519,4 +519,8 @@ T = {
     "Es una app instalada por el sistema o la App Store: macOS te pedirá la contraseña.": "C'est une app installée par le système ou l'App Store : macOS vous demandera votre mot de passe.",
     "{name} está en la Papelera.": "{name} est dans la Corbeille.",
     "Desinstalando {name}…": "Désinstallation de {name}…",
+    "La copia con permisos de administrador no llegó a abrirse.": "La copie avec les droits d'administrateur ne s'est pas ouverte.",
+    "Registro: {path}": "Journal : {path}",
+    "Esperando permisos de administrador…": "En attente des droits d'administrateur…",
+    "No se pudo abrir como administrador": "Impossible d'ouvrir en administrateur",
 }

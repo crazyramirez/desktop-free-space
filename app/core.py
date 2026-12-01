@@ -548,14 +548,14 @@ def _applescript_str(s: str) -> str:
 
 
 def _admin_shell(cmd: str, prompt: str = "") -> tuple[bool, str]:
-    """macOS: ejecuta `cmd` como root con el diálogo nativo de contraseña. Devuelve (ok, error); el error es
-    'cancel' si el usuario cancela."""
+    """macOS: ejecuta `cmd` como root con el diálogo nativo de contraseña. Devuelve (ok, salida) si va bien y
+    (False, error) si no; el error es 'cancel' si el usuario cancela."""
     if is_admin():
         try:
             p = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True, timeout=600)
         except (OSError, subprocess.SubprocessError) as e:
             return False, str(e)
-        return p.returncode == 0, p.stderr.strip()
+        return (True, p.stdout.strip()) if p.returncode == 0 else (False, p.stderr.strip())
     script = "do shell script " + _applescript_str(cmd)
     if prompt:
         script += " with prompt " + _applescript_str(prompt)
@@ -565,7 +565,7 @@ def _admin_shell(cmd: str, prompt: str = "") -> tuple[bool, str]:
     except (OSError, subprocess.SubprocessError) as e:
         return False, str(e)
     if p.returncode == 0:
-        return True, ""
+        return True, p.stdout.strip()
     err = p.stderr.strip()
     return False, "cancel" if "-128" in err else err
 
@@ -593,21 +593,95 @@ def _finder(lines: list[str], args: list[str] | None = None) -> tuple[bool, str]
     return False, err
 
 
+ELEVATE_ERROR = ""  # por qué falló el último relaunch_as_admin() ("" si se canceló o fue bien)
+
+
+def elevate_log() -> str:
+    """Registro de la copia con permisos de administrador (macOS)."""
+    return os.path.join(MAC_LIB, "Logs", "DesktopFreeSpace", "admin.log")
+
+
+def signal_ready() -> None:
+    """La copia abierta con permisos avisa a la que la lanzó de que ya tiene ventana (ver _mac_relaunch_admin)."""
+    path = os.environ.pop("DFS_READY_FILE", "")
+    if path:
+        try:
+            with open(path, "w") as fh:
+                fh.write(str(os.getpid()))
+            privs.fix_owner(path)
+        except OSError:
+            pass
+
+
 def _mac_relaunch_admin() -> bool:
+    """Abre la app como root en la sesión gráfica del usuario.
+
+    `do shell script ... with administrator privileges` ejecuta el comando fuera de la sesión gráfica: una app
+    lanzada así no puede conectar con el WindowServer y se cierra sin mostrar nada. `launchctl asuser <uid>` la
+    lanza dentro de la sesión del usuario (sigue siendo root). Se espera a que la copia nueva avise de que tiene
+    ventana; si no lo hace, esta no se cierra y ELEVATE_ERROR explica el porqué (con el final del registro).
+    """
+    global ELEVATE_ERROR
     import shlex
     import tempfile
+    ELEVATE_ERROR = ""
     argv = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(sys.argv[0])]
+    uid = os.getuid()
+    ready = os.path.join(tempfile.gettempdir(), f"dfs-admin-ready-{os.getpid()}")
+    log = elevate_log()
+    try:
+        os.remove(ready)
+    except OSError:
+        pass
+    try:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, "w", encoding="utf-8") as fh:  # creado por el usuario: root solo añade
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%S") + " relaunch as admin\n")
+    except OSError:
+        log = "/dev/null"
     envs = {
-        "HOME": HOME, "DFS_USER_HOME": HOME, "DFS_USER_UID": str(os.getuid()), "DFS_USER_GID": str(os.getgid()),
-        "DFS_USER_TMPDIR": tempfile.gettempdir(), "PYINSTALLER_RESET_ENVIRONMENT": "1",
+        "HOME": HOME, "DFS_USER_HOME": HOME, "DFS_USER_UID": str(uid), "DFS_USER_GID": str(os.getgid()),
+        "DFS_USER_TMPDIR": tempfile.gettempdir(), "DFS_READY_FILE": ready, "PYINSTALLER_RESET_ENVIRONMENT": "1",
         "PATH": env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin") + ":/opt/homebrew/bin:/usr/local/bin",
         "LANG": env("LANG", "en_US.UTF-8"),
     }
-    cmd = ("cd / && /usr/bin/nohup /usr/bin/env " + " ".join(f"{k}={shlex.quote(v)}" for k, v in envs.items()) + " "
-           + " ".join(shlex.quote(a) for a in argv) + " >/dev/null 2>&1 &")
-    ok, _err = _admin_shell(cmd, T("Desktop Free Space necesita permisos de administrador para limpiar "
-                                   "carpetas del sistema y desinstalar aplicaciones."))
-    return ok
+    cmd = (f"cd /; /bin/launchctl asuser {uid} /usr/bin/nohup /usr/bin/env "
+           + " ".join(f"{k}={shlex.quote(v)}" for k, v in envs.items()) + " "
+           + " ".join(shlex.quote(a) for a in argv) + f" >>{shlex.quote(log)} 2>&1 </dev/null & echo $!")
+    ok, out = _admin_shell(cmd, T("Desktop Free Space necesita permisos de administrador para limpiar "
+                                  "carpetas del sistema y desinstalar aplicaciones."))
+    if not ok:
+        ELEVATE_ERROR = "" if out == "cancel" else out
+        return False
+    try:
+        pid = int(out.split()[-1])
+    except (ValueError, IndexError):
+        pid = 0
+    deadline = time.time() + 45  # la primera vez macOS puede tardar en comprobar la app
+    while time.time() < deadline:
+        if os.path.exists(ready):
+            try:
+                os.remove(ready)
+            except OSError:
+                pass
+            return True
+        if pid:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:  # la copia con permisos se ha cerrado
+                break
+            except PermissionError:  # existe (es de root)
+                pass
+        time.sleep(0.25)
+    tail = ""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            tail = "".join(fh.readlines()[-12:]).strip()
+    except OSError:
+        pass
+    ELEVATE_ERROR = T("La copia con permisos de administrador no llegó a abrirse.") + (
+        f"\n\n{tail}" if tail else "") + "\n\n" + T("Registro: {path}", path=log)
+    return False
 
 
 def relaunch_as_admin() -> bool:

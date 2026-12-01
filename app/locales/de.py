@@ -519,4 +519,8 @@ T = {
     "Es una app instalada por el sistema o la App Store: macOS te pedirá la contraseña.": "Diese App wurde vom System oder aus dem App Store installiert: macOS fragt nach deinem Passwort.",
     "{name} está en la Papelera.": "{name} ist im Papierkorb.",
     "Desinstalando {name}…": "{name} wird deinstalliert…",
+    "La copia con permisos de administrador no llegó a abrirse.": "Die Kopie mit Administratorrechten wurde nicht geöffnet.",
+    "Registro: {path}": "Protokoll: {path}",
+    "Esperando permisos de administrador…": "Warte auf Administratorrechte…",
+    "No se pudo abrir como administrador": "Konnte nicht als Administrator öffnen",
 }

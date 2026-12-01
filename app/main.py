@@ -23,7 +23,7 @@ import i18n  # noqa: E402
 from i18n import T, num, date_text  # noqa: E402,F401
 
 APP_NAME = "Desktop Free Space"
-VERSION = "2.9.0"
+VERSION = "2.9.1"
 
 # ---------------------------------------------------------------------------
 # Sistema visual
@@ -2586,9 +2586,22 @@ class App(ctk.CTk):
             os._exit(0)
 
     def _relaunch_admin(self):
-        if core.relaunch_as_admin():
+        self.set_status(T("Esperando permisos de administrador…"))
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            ok = core.relaunch_as_admin()
+        finally:
+            try:
+                self.configure(cursor="")
+            except tk.TclError:
+                pass
+        if ok:
             self.destroy()
             os._exit(0)
+        self.set_status(T("Listo"))
+        if getattr(core, "ELEVATE_ERROR", ""):
+            self.alert(core.ELEVATE_ERROR, T("No se pudo abrir como administrador"), "error")
 
     def _toggle_always_admin(self):
         on = bool(self._always_admin.get())
@@ -4328,11 +4341,13 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DesktopFreeSpace.App")
         except Exception:  # noqa: BLE001
             pass
+    elevate_error = ""
     if (core.can_elevate() and not core.is_admin() and not os.environ.get("DFS_NO_ELEVATE")
             and core.load_settings().get("always_admin")):
         # Si el usuario cancela el diálogo de permisos, la app se abre igual en modo estándar
         if core.relaunch_as_admin():
             return
+        elevate_error = getattr(core, "ELEVATE_ERROR", "")
     ctk.set_appearance_mode("dark")
     ctk.set_default_color_theme("blue")
     _pick_fonts()
@@ -4357,7 +4372,10 @@ def main():
                 app.focus_force()
             except tk.TclError:
                 pass
+            core.signal_ready()  # la copia que pidió los permisos ya se puede cerrar
         app.after(300, front)
+    if elevate_error:
+        app.after(800, lambda: app.alert(elevate_error, T("No se pudo abrir como administrador"), "error"))
     app.mainloop()
 
 
