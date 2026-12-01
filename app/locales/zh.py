@@ -523,4 +523,7 @@ T = {
     "Registro: {path}": "日志：{path}",
     "Esperando permisos de administrador…": "正在等待管理员权限…",
     "No se pudo abrir como administrador": "无法以管理员身份打开",
+    "Detalle: {err}": "详细信息：{err}",
+    "GitHub ha limitado las consultas desde tu conexión. Inténtalo dentro de un rato.": "GitHub 限制了来自你网络的请求。请稍后再试。",
+    "Ahora mismo no hay ninguna versión publicada (puede estar publicándose una nueva).": "目前没有已发布的版本（可能正在发布新版本）。",
 }

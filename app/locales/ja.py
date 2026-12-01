@@ -523,4 +523,7 @@ T = {
     "Registro: {path}": "ログ: {path}",
     "Esperando permisos de administrador…": "管理者権限を待っています…",
     "No se pudo abrir como administrador": "管理者として開けませんでした",
+    "Detalle: {err}": "詳細: {err}",
+    "GitHub ha limitado las consultas desde tu conexión. Inténtalo dentro de un rato.": "GitHub がお使いの接続からのリクエストを制限しています。しばらくしてからお試しください。",
+    "Ahora mismo no hay ninguna versión publicada (puede estar publicándose una nueva).": "現在公開されているバージョンはありません（新しいバージョンを公開中の可能性があります）。",
 }

@@ -523,4 +523,7 @@ T = {
     "Registro: {path}": "Registro: {path}",
     "Esperando permisos de administrador…": "In attesa dei permessi di amministratore…",
     "No se pudo abrir como administrador": "Impossibile aprire come amministratore",
+    "Detalle: {err}": "Dettagli: {err}",
+    "GitHub ha limitado las consultas desde tu conexión. Inténtalo dentro de un rato.": "GitHub ha limitato le richieste dalla tua connessione. Riprova tra un po'.",
+    "Ahora mismo no hay ninguna versión publicada (puede estar publicándose una nueva).": "Al momento non c'è nessuna versione pubblicata (potrebbe esserne in pubblicazione una nuova).",
 }

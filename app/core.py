@@ -2033,14 +2033,65 @@ class UpdateInfo:
     digest: str = ""      # "sha256:..."
 
 
-def latest_release(timeout: float = 8.0) -> UpdateInfo | None:
-    """Última release publicada. Sin red, límite de la API o respuesta rara: None."""
+_SSL_CTX = None
+UPDATE_ERROR = ""  # por qué falló el último latest_release() (para mostrarlo al usuario)
+
+
+def _ssl_context():
+    """Contexto HTTPS con certificados que existan en este equipo.
+
+    El Python empaquetado en macOS (y a veces en Linux) busca los certificados raíz en la ruta del equipo donde se
+    compiló, que no existe en el del usuario: sin esto todas las conexiones HTTPS fallan («sin conexión»).
+    Se usan los de certifi (incluidos en la app) más los del sistema. En Windows basta el almacén del sistema."""
+    global _SSL_CTX
+    if _SSL_CTX is not None:
+        return _SSL_CTX
+    import ssl
+    ctx = ssl.create_default_context()
+    if not IS_WIN:
+        try:
+            import certifi
+            ctx.load_verify_locations(cafile=certifi.where())
+        except Exception:  # noqa: BLE001
+            pass
+        for cafile in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                       "/etc/ssl/ca-bundle.pem"):
+            if os.path.isfile(cafile):
+                try:
+                    ctx.load_verify_locations(cafile=cafile)
+                except Exception:  # noqa: BLE001
+                    pass
+    _SSL_CTX = ctx
+    return ctx
+
+
+def _urlopen(req, timeout: float):
     import urllib.request
+    return urllib.request.urlopen(req, timeout=timeout, context=_ssl_context())
+
+
+def _net_error(e: BaseException) -> str:
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 403:
+            return T("GitHub ha limitado las consultas desde tu conexión. Inténtalo dentro de un rato.")
+        if e.code == 404:
+            return T("Ahora mismo no hay ninguna versión publicada (puede estar publicándose una nueva).")
+        return f"HTTP {e.code}"
+    reason = getattr(e, "reason", None) or e
+    return str(reason)
+
+
+def latest_release(timeout: float = 8.0) -> UpdateInfo | None:
+    """Última release publicada. Sin red, límite de la API o respuesta rara: None (y UPDATE_ERROR dice por qué)."""
+    global UPDATE_ERROR
+    import urllib.request
+    UPDATE_ERROR = ""
     url = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
     req = urllib.request.Request(url, headers={"User-Agent": "DesktopFreeSpace-updater",
                                                "Accept": "application/vnd.github+json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _urlopen(req, timeout) as r:
             data = json.load(r)
         tag = str(data.get("tag_name", ""))
         if not re.match(r"^[vV]?\d+\.\d+\.\d+", tag):
@@ -2054,7 +2105,8 @@ def latest_release(timeout: float = 8.0) -> UpdateInfo | None:
                 info.asset_size = int(a.get("size") or 0)
                 info.digest = str(a.get("digest") or "")
         return info
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        UPDATE_ERROR = _net_error(e)
         return None
 
 
@@ -2083,7 +2135,7 @@ def download_update(info: UpdateInfo, progress: Callable[[int, int], None] | Non
     req = urllib.request.Request(info.asset_url, headers={"User-Agent": "DesktopFreeSpace-updater"})
     done = 0
     try:
-        with urllib.request.urlopen(req, timeout=30) as r, open(path, "wb") as fh:
+        with _urlopen(req, 30) as r, open(path, "wb") as fh:
             total = int(r.headers.get("Content-Length") or info.asset_size or 0)
             while True:
                 if cancel is not None and cancel.is_set():

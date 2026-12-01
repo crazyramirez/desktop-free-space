@@ -523,4 +523,7 @@ T = {
     "Registro: {path}": "Log: {path}",
     "Esperando permisos de administrador…": "Waiting for administrator rights…",
     "No se pudo abrir como administrador": "Couldn't open as administrator",
+    "Detalle: {err}": "Details: {err}",
+    "GitHub ha limitado las consultas desde tu conexión. Inténtalo dentro de un rato.": "GitHub has rate-limited requests from your connection. Try again in a while.",
+    "Ahora mismo no hay ninguna versión publicada (puede estar publicándose una nueva).": "There's no published version right now (a new one may be being published).",
 }

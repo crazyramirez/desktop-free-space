@@ -23,7 +23,7 @@ import i18n  # noqa: E402
 from i18n import T, num, date_text  # noqa: E402,F401
 
 APP_NAME = "Desktop Free Space"
-VERSION = "2.9.1"
+VERSION = "2.9.2"
 
 # ---------------------------------------------------------------------------
 # Sistema visual
@@ -4148,8 +4148,10 @@ class App(ctk.CTk):
         if info is None:
             if manual:
                 self.set_status(T("Listo"))
+                detail = getattr(core, "UPDATE_ERROR", "")
                 self.alert(T("No se pudo comprobar si hay una versión nueva. Revisa la conexión a Internet e "
-                             "inténtalo más tarde."), T("Sin conexión"), "warn")
+                             "inténtalo más tarde.") + (f"\n\n{T('Detalle: {err}', err=detail)}" if detail else ""),
+                           T("Sin conexión"), "warn")
             return
         newer = core.parse_version(info.version) > core.parse_version(cur)
         if not newer:
